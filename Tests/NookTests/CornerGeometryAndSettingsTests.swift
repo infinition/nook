@@ -52,4 +52,46 @@ final class CornerGeometryAndSettingsTests: XCTestCase {
         let clamped = NookSettings(refreshIntervalMinutes: 999)
         XCTAssertEqual(clamped.refreshIntervalMinutes, 60)
     }
+
+    @MainActor
+    func testInboxRepoFolderCollapseExpandAndPersistence() {
+        let suite = "com.infinition.Nook.folders.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = SettingsStore(defaults: defaults, storageKey: "settings")
+        let coord = NookCoordinator(
+            settingsStore: store,
+            collapsedReposDefaults: defaults,
+            collapsedReposStorageKey: "collapsedRepos",
+            isDemoMode: false
+        )
+
+        let repos = ["owner/repo-a", "owner/repo-b", "owner/repo-c"]
+        XCTAssertFalse(coord.areAllInboxReposCollapsed(repos))
+        XCTAssertFalse(coord.isInboxRepoCollapsed("owner/repo-a"))
+
+        // Toggle single folder
+        coord.toggleInboxRepoCollapsed("owner/repo-a")
+        XCTAssertTrue(coord.isInboxRepoCollapsed("owner/repo-a"))
+        XCTAssertFalse(coord.areAllInboxReposCollapsed(repos))
+
+        // Toggle all -> collapses remaining folders
+        coord.toggleAllInboxRepos(repos)
+        XCTAssertTrue(coord.areAllInboxReposCollapsed(repos))
+
+        // Persistence across fresh coordinator instance
+        let reloaded = NookCoordinator(
+            settingsStore: store,
+            collapsedReposDefaults: defaults,
+            collapsedReposStorageKey: "collapsedRepos",
+            isDemoMode: false
+        )
+        XCTAssertTrue(reloaded.areAllInboxReposCollapsed(repos))
+
+        // Toggle all when all collapsed -> expands all
+        reloaded.toggleAllInboxRepos(repos)
+        XCTAssertFalse(reloaded.areAllInboxReposCollapsed(repos))
+        XCTAssertTrue(reloaded.collapsedInboxRepos.isEmpty)
+    }
 }

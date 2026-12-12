@@ -34,6 +34,7 @@ public final class NookCoordinator: ObservableObject {
     @Published public var selectedProvider: NookProviderID = .github
     @Published public var selectedGitHubTab: GitHubSubTab = .inbox
     @Published public var inboxFilter: InboxFilter = .all
+    @Published public var collapsedInboxRepos: Set<String> = []
     @Published public var isShowingSettings: Bool = false
     @Published public private(set) var isDrawerOpen: Bool = false
     @Published public private(set) var isSyncing: Bool = false
@@ -47,6 +48,8 @@ public final class NookCoordinator: ObservableObject {
     private let snapshotStore: GitHubSnapshotStore
     private let githubService: GitHubService
     private let powerMonitor: PowerStateMonitor
+    private let collapsedReposDefaults: UserDefaults
+    private let collapsedReposStorageKey: String
     private let isDemoMode: Bool
 
     private var persistedSnapshot: GitHubBaselineSnapshot?
@@ -60,6 +63,8 @@ public final class NookCoordinator: ObservableObject {
         tokenStore: KeychainTokenStore = KeychainTokenStore(),
         snapshotStore: GitHubSnapshotStore = GitHubSnapshotStore(),
         githubService: GitHubService = GitHubService(),
+        collapsedReposDefaults: UserDefaults = .standard,
+        collapsedReposStorageKey: String = "com.infinition.Nook.collapsedRepos.v1",
         isDemoMode: Bool = false
     ) {
         self.settingsStore = settingsStore
@@ -67,10 +72,15 @@ public final class NookCoordinator: ObservableObject {
         self.snapshotStore = snapshotStore
         self.githubService = githubService
         self.powerMonitor = PowerStateMonitor()
+        self.collapsedReposDefaults = collapsedReposDefaults
+        self.collapsedReposStorageKey = collapsedReposStorageKey
         self.isDemoMode = isDemoMode
 
         let loadedSettings = settingsStore.load()
         self.settings = loadedSettings
+        if !isDemoMode, let savedCollapsed = collapsedReposDefaults.stringArray(forKey: collapsedReposStorageKey) {
+            self.collapsedInboxRepos = Set(savedCollapsed)
+        }
 
         let savedSnapshot = isDemoMode ? nil : snapshotStore.load()
         self.persistedSnapshot = savedSnapshot
@@ -275,6 +285,45 @@ public final class NookCoordinator: ObservableObject {
     public func openURLString(_ urlString: String) {
         if let url = URL(string: urlString) {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - Inbox Repo Folder Collapse State
+
+    public func isInboxRepoCollapsed(_ repoFullName: String) -> Bool {
+        collapsedInboxRepos.contains(repoFullName)
+    }
+
+    public func toggleInboxRepoCollapsed(_ repoFullName: String) {
+        if collapsedInboxRepos.contains(repoFullName) {
+            collapsedInboxRepos.remove(repoFullName)
+        } else {
+            collapsedInboxRepos.insert(repoFullName)
+        }
+        persistCollapsedInboxRepos()
+    }
+
+    public func areAllInboxReposCollapsed(_ repoFullNames: [String]) -> Bool {
+        guard !repoFullNames.isEmpty else { return false }
+        return repoFullNames.allSatisfy { collapsedInboxRepos.contains($0) }
+    }
+
+    public func toggleAllInboxRepos(_ repoFullNames: [String]) {
+        guard !repoFullNames.isEmpty else { return }
+        if areAllInboxReposCollapsed(repoFullNames) {
+            collapsedInboxRepos.subtract(repoFullNames)
+        } else {
+            collapsedInboxRepos.formUnion(repoFullNames)
+        }
+        persistCollapsedInboxRepos()
+    }
+
+    private func persistCollapsedInboxRepos() {
+        guard !isDemoMode else { return }
+        if collapsedInboxRepos.isEmpty {
+            collapsedReposDefaults.removeObject(forKey: collapsedReposStorageKey)
+        } else {
+            collapsedReposDefaults.set(Array(collapsedInboxRepos).sorted(), forKey: collapsedReposStorageKey)
         }
     }
 

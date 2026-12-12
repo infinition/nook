@@ -24,6 +24,9 @@
   "github.filter.issues": "Issues",
   "github.filter.prs": "Pull Requests",
   "github.group_by_repo": "Group by repository",
+  "github.collapse_all_folders": "Collapse all folders",
+  "github.expand_all_folders": "Expand all folders",
+  "github.toggle_folder": "Collapse or expand repository folder",
 
   "github.inbox.empty": "No open issues or pull requests across your repositories.",
   "github.inbox.count.zero": "No open items",

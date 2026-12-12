@@ -24,6 +24,9 @@
   "github.filter.issues": "Issues",
   "github.filter.prs": "Pull Requests",
   "github.group_by_repo": "Grouper par dépôt",
+  "github.collapse_all_folders": "Replier tous les dossiers",
+  "github.expand_all_folders": "Déplier tous les dossiers",
+  "github.toggle_folder": "Plier ou déplier le dossier du dépôt",
 
   "github.inbox.empty": "Aucun issue ou pull request ouvert sur vos dépôts.",
   "github.inbox.count.zero": "Aucun élément ouvert",

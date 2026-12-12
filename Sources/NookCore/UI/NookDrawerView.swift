@@ -323,6 +323,24 @@ private struct GitHubInboxTabView: View {
 
                 Spacer()
 
+                if coordinator.settings.groupInboxByRepo && !groupedByRepo.isEmpty {
+                    let repoNames = groupedByRepo.map(\.repo)
+                    let allCollapsed = coordinator.areAllInboxReposCollapsed(repoNames)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            coordinator.toggleAllInboxRepos(repoNames)
+                        }
+                    } label: {
+                        Image(systemName: allCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 22)
+                            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .help(l10n.t(allCollapsed ? "github.expand_all_folders" : "github.collapse_all_folders"))
+                }
+
                 Button {
                     coordinator.updateSettings { $0.groupInboxByRepo.toggle() }
                 } label: {
@@ -356,33 +374,33 @@ private struct GitHubInboxTabView: View {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         if coordinator.settings.groupInboxByRepo {
                             ForEach(groupedByRepo, id: \.repo) { group in
+                                let isCollapsed = coordinator.isInboxRepoCollapsed(group.repo)
+                                let hasUnread = group.items.contains {
+                                    coordinator.github.unreadWorkItemIDs.contains($0.id)
+                                }
                                 VStack(alignment: .leading, spacing: 5) {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "book.closed.fill")
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(.secondary)
-                                        Text(group.repo)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        Text("\(group.items.count)")
-                                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 1)
-                                            .background(Color.primary.opacity(0.07), in: Capsule())
+                                    RepoFolderHeaderView(
+                                        repoName: group.repo,
+                                        itemCount: group.items.count,
+                                        isCollapsed: isCollapsed,
+                                        hasUnread: hasUnread,
+                                        helpText: l10n.t("github.toggle_folder")
+                                    ) {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            coordinator.toggleInboxRepoCollapsed(group.repo)
+                                        }
                                     }
-                                    .padding(.horizontal, 4)
 
-                                    ForEach(group.items) { item in
-                                        WorkItemRowView(
-                                            item: item,
-                                            showRepoName: false,
-                                            isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
-                                            l10n: l10n
-                                        ) {
-                                            coordinator.openWorkItem(item)
+                                    if !isCollapsed {
+                                        ForEach(group.items) { item in
+                                            WorkItemRowView(
+                                                item: item,
+                                                showRepoName: false,
+                                                isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
+                                                l10n: l10n
+                                            ) {
+                                                coordinator.openWorkItem(item)
+                                            }
                                         }
                                     }
                                 }
@@ -423,6 +441,63 @@ private struct GitHubInboxTabView: View {
                 .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct RepoFolderHeaderView: View {
+    let repoName: String
+    let itemCount: Int
+    let isCollapsed: Bool
+    let hasUnread: Bool
+    let helpText: String
+    let onToggle: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                    .frame(width: 10)
+
+                Image(systemName: isCollapsed ? "folder.fill" : "book.closed.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(isCollapsed ? Color.accentColor.opacity(0.85) : Color.secondary)
+
+                Text(repoName)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isCollapsed ? Color.primary.opacity(0.9) : Color.secondary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                if isCollapsed && hasUnread {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: 6)
+                }
+
+                Text("\(itemCount)")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(
+                isHovered ? Color.primary.opacity(0.07) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(helpText)
     }
 }
 
