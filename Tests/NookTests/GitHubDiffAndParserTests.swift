@@ -299,4 +299,28 @@ final class GitHubDiffAndParserTests: XCTestCase {
         )
         XCTAssertTrue(afterClear.unreadWorkItemIDs.isEmpty)
     }
+
+    func testRepoIconExtractionSkipsBadgesAndFindsHeaderIcon() {
+        let htmlReadme = """
+        <div align="center">
+        [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+        <img src=".github/capybara.png" alt="Capybara" width="160">
+        </div>
+        """
+        XCTAssertEqual(RepoIconService.extractPrimaryImageRef(fromReadme: htmlReadme), ".github/capybara.png")
+
+        let mdReadme = """
+        ![CI](https://github.com/dev/app/actions/workflows/ci.yml/badge.svg)
+        ![Logo](./assets/icon.png?raw=true)
+        """
+        let extracted = RepoIconService.extractPrimaryImageRef(fromReadme: mdReadme)
+        XCTAssertEqual(extracted, "./assets/icon.png?raw=true")
+        XCTAssertEqual(RepoIconService.cleanRelativeRepoPath(extracted ?? ""), "assets/icon.png")
+
+        let badgesOnly = """
+        ![Stars](https://img.shields.io/github/stars/dev/app)
+        ![Logo](docs/logo.svg)
+        """
+        XCTAssertNil(RepoIconService.extractPrimaryImageRef(fromReadme: badgesOnly))
+    }
 }

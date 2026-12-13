@@ -43,11 +43,13 @@ public final class NookCoordinator: ObservableObject {
     @Published public var statusBanner: NookBanner?
     @Published public var authBanner: NookBanner?
     @Published public private(set) var selfFootprintBytes: UInt64 = 0
+    @Published public private(set) var repoIcons: [String: NSImage] = [:]
 
     private let settingsStore: SettingsStore
     private let tokenStore: KeychainTokenStore
     private let snapshotStore: GitHubSnapshotStore
     private let githubService: GitHubService
+    private let repoIconService: RepoIconService
     private let powerMonitor: PowerStateMonitor
     private let collapsedReposDefaults: UserDefaults
     private let collapsedReposStorageKey: String
@@ -64,6 +66,7 @@ public final class NookCoordinator: ObservableObject {
         tokenStore: KeychainTokenStore = KeychainTokenStore(),
         snapshotStore: GitHubSnapshotStore = GitHubSnapshotStore(),
         githubService: GitHubService = GitHubService(),
+        repoIconService: RepoIconService = RepoIconService(),
         collapsedReposDefaults: UserDefaults = .standard,
         collapsedReposStorageKey: String = "com.infinition.Nook.collapsedRepos.v1",
         isDemoMode: Bool = false
@@ -72,6 +75,7 @@ public final class NookCoordinator: ObservableObject {
         self.tokenStore = tokenStore
         self.snapshotStore = snapshotStore
         self.githubService = githubService
+        self.repoIconService = repoIconService
         self.powerMonitor = PowerStateMonitor()
         self.collapsedReposDefaults = collapsedReposDefaults
         self.collapsedReposStorageKey = collapsedReposStorageKey
@@ -257,6 +261,7 @@ public final class NookCoordinator: ObservableObject {
                 lastSyncedAt: Date(),
                 checkedWorkflowRepoCount: payload.checkedWorkflowRepoCount
             )
+            prefetchRepoIcons(for: payload.workItems, token: cred.token)
         } catch {
             statusBanner = NookBanner(
                 text: L10n.shared.t("github.auth.error", ["message": error.localizedDescription]),
@@ -315,6 +320,39 @@ public final class NookCoordinator: ObservableObject {
             github.unreadWorkItemIDs.remove(item.id)
         }
         updateShellIndicators()
+    }
+
+    public func repoIcon(for repoFullName: String) -> NSImage? {
+        repoIcons[repoFullName.lowercased()]
+    }
+
+    private func prefetchRepoIcons(for workItems: [GitHubWorkItem], token: String) {
+        guard !isDemoMode else { return }
+        let uniqueRepos = Array(Set(workItems.map(\.repoFullName)))
+        guard !uniqueRepos.isEmpty else { return }
+
+        var missing: [String] = []
+        for repo in uniqueRepos {
+            let key = repo.lowercased()
+            if repoIcons[key] != nil { continue }
+            if let diskCached = repoIconService.cachedIcon(for: repo) {
+                repoIcons[key] = diskCached
+            } else if !repoIconService.hasFreshNegativeCache(for: repo) {
+                missing.append(repo)
+            }
+        }
+
+        guard !missing.isEmpty else { return }
+        let service = repoIconService
+        Task { [weak self] in
+            for repo in missing {
+                if let icon = await service.fetchIconIfNeeded(repoFullName: repo, token: token) {
+                    await MainActor.run {
+                        self?.repoIcons[repo.lowercased()] = icon
+                    }
+                }
+            }
+        }
     }
 
     public func openURLString(_ urlString: String) {

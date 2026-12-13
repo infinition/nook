@@ -433,6 +433,7 @@ private struct GitHubInboxTabView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     RepoFolderHeaderView(
                                         repoName: group.repo,
+                                        repoIcon: coordinator.repoIcon(for: group.repo),
                                         itemCount: group.items.count,
                                         unreadCount: unreadCount,
                                         isCollapsed: isCollapsed,
@@ -455,6 +456,7 @@ private struct GitHubInboxTabView: View {
                                             WorkItemRowView(
                                                 item: item,
                                                 viewerLogin: coordinator.github.viewerLogin,
+                                                repoIcon: nil,
                                                 showRepoName: false,
                                                 isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
                                                 l10n: l10n,
@@ -476,6 +478,7 @@ private struct GitHubInboxTabView: View {
                                 WorkItemRowView(
                                     item: item,
                                     viewerLogin: coordinator.github.viewerLogin,
+                                    repoIcon: coordinator.repoIcon(for: item.repoFullName),
                                     showRepoName: true,
                                     isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
                                     l10n: l10n,
@@ -529,6 +532,7 @@ private struct GitHubInboxTabView: View {
 
 private struct RepoFolderHeaderView: View {
     let repoName: String
+    let repoIcon: NSImage?
     let itemCount: Int
     let unreadCount: Int
     let isCollapsed: Bool
@@ -549,9 +553,18 @@ private struct RepoFolderHeaderView: View {
                         .rotationEffect(.degrees(isCollapsed ? 0 : 90))
                         .frame(width: 10)
 
-                    Image(systemName: isCollapsed ? "folder.fill" : "book.closed.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(unreadCount > 0 ? Color.accentColor : Color.secondary)
+                    if let repoIcon {
+                        Image(nsImage: repoIcon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 15, height: 15)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    } else {
+                        Image(systemName: isCollapsed ? "folder.fill" : "book.closed.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(unreadCount > 0 ? Color.accentColor : Color.secondary)
+                    }
 
                     Text(repoName)
                         .font(.system(size: 11, weight: unreadCount > 0 ? .bold : .semibold))
@@ -606,6 +619,7 @@ private struct RepoFolderHeaderView: View {
 private struct WorkItemRowView: View {
     let item: GitHubWorkItem
     let viewerLogin: String
+    let repoIcon: NSImage?
     let showRepoName: Bool
     let isUnread: Bool
     @ObservedObject var l10n: L10n
@@ -613,6 +627,57 @@ private struct WorkItemRowView: View {
     let onMarkRead: () -> Void
 
     @State private var isHovered = false
+
+    @ViewBuilder
+    private var leadingIcon: some View {
+        if showRepoName {
+            // Flat list mode: show repository icon (or GitHub placeholder) with Issue/PR mini-badge.
+            ZStack(alignment: .bottomTrailing) {
+                if let repoIcon {
+                    Image(nsImage: repoIcon)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 24, height: 24)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .opacity(isUnread ? 1.0 : 0.72)
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(isUnread ? 0.10 : 0.06))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(isUnread ? Color.primary.opacity(0.8) : Color.secondary)
+                        )
+                }
+
+                Image(systemName: item.kind == .pullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 12, height: 12)
+                    .background(
+                        (item.kind == .pullRequest ? Color.purple : Color.green),
+                        in: Circle()
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color(nsColor: .windowBackgroundColor).opacity(0.85), lineWidth: 1.2)
+                    )
+                    .offset(x: 3, y: 3)
+            }
+            .frame(width: 26, height: 26)
+            .padding(.top, 1)
+        } else {
+            Image(systemName: item.kind == .pullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(
+                    (item.kind == .pullRequest ? Color.purple : Color.green)
+                        .opacity(isUnread ? 1.0 : 0.55)
+                )
+                .padding(.top, 2)
+        }
+    }
 
     private var activityVisual: (symbol: String, color: Color, summary: String, excerpt: String?) {
         let activity = item.lastActivity ?? GitHubWorkItemActivity(
@@ -682,13 +747,7 @@ private struct WorkItemRowView: View {
         ZStack(alignment: .leading) {
             Button(action: onTap) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: item.kind == .pullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(
-                            (item.kind == .pullRequest ? Color.purple : Color.green)
-                                .opacity(isUnread ? 1.0 : 0.55)
-                        )
-                        .padding(.top, 2)
+                    leadingIcon
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 5) {
