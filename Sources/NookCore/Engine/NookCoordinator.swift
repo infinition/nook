@@ -346,10 +346,9 @@ public final class NookCoordinator: ObservableObject {
         let service = repoIconService
         Task { [weak self] in
             for repo in missing {
-                if let icon = await service.fetchIconIfNeeded(repoFullName: repo, token: token) {
-                    await MainActor.run {
-                        self?.repoIcons[repo.lowercased()] = icon
-                    }
+                if let data = await service.fetchIconDataIfNeeded(repoFullName: repo, token: token),
+                   let icon = NSImage(data: data) {
+                    self?.repoIcons[repo.lowercased()] = icon
                 }
             }
         }

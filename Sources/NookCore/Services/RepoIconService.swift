@@ -26,14 +26,19 @@ public final class RepoIconService: @unchecked Sendable {
         }
     }
 
-    public func cachedIcon(for repoFullName: String) -> NSImage? {
+    public func cachedIconData(for repoFullName: String) -> Data? {
         let imgURL = imageCacheURL(for: repoFullName)
         guard FileManager.default.fileExists(atPath: imgURL.path),
               let data = try? Data(contentsOf: imgURL),
-              let img = NSImage(data: data) else {
+              !data.isEmpty else {
             return nil
         }
-        return img
+        return data
+    }
+
+    public func cachedIcon(for repoFullName: String) -> NSImage? {
+        guard let data = cachedIconData(for: repoFullName) else { return nil }
+        return NSImage(data: data)
     }
 
     public func hasFreshNegativeCache(for repoFullName: String, now: Date = Date()) -> Bool {
@@ -45,8 +50,8 @@ public final class RepoIconService: @unchecked Sendable {
         return now.timeIntervalSince(modified) < negativeTTL
     }
 
-    public func fetchIconIfNeeded(repoFullName: String, token: String) async -> NSImage? {
-        if let existing = cachedIcon(for: repoFullName) {
+    public func fetchIconDataIfNeeded(repoFullName: String, token: String) async -> Data? {
+        if let existing = cachedIconData(for: repoFullName) {
             return existing
         }
         if hasFreshNegativeCache(for: repoFullName) {
@@ -67,10 +72,9 @@ public final class RepoIconService: @unchecked Sendable {
         }
 
         if let rawData = await resolveIconData(repoFullName: repoFullName, token: token),
-           let normalized = Self.normalizeIconPNG(from: rawData, size: 64),
-           let img = NSImage(data: normalized) {
+           let normalized = Self.normalizeIconPNG(from: rawData, size: 64) {
             saveIconData(normalized, for: repoFullName)
-            return img
+            return normalized
         }
 
         saveNegativeMarker(for: repoFullName)
