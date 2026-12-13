@@ -622,42 +622,42 @@ private struct WorkItemRowView: View {
             date: item.createdAt
         )
         let isYou = !viewerLogin.isEmpty && activity.actorLogin.lowercased() == viewerLogin.lowercased()
-        let actorDisplay = isYou ? l10n.t("github.activity.actor.you") : "@\(activity.actorLogin)"
+        let actorDisplay = "@\(activity.actorLogin)"
 
         switch activity.kind {
         case .commented:
             return (
                 "bubble.left.fill",
                 isYou ? Color.secondary : Color.accentColor,
-                l10n.t("github.item.commented", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.commented_self") : l10n.t("github.item.commented", ["actor": actorDisplay]),
                 activity.excerpt
             )
         case .pushed:
             return (
                 "arrow.up.circle.fill",
                 Color.purple,
-                l10n.t("github.item.pushed", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.pushed_self") : l10n.t("github.item.pushed", ["actor": actorDisplay]),
                 activity.excerpt
             )
         case .approved:
             return (
                 "checkmark.seal.fill",
                 Color.green,
-                l10n.t("github.item.approved", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.approved_self") : l10n.t("github.item.approved", ["actor": actorDisplay]),
                 activity.excerpt
             )
         case .changesRequested:
             return (
                 "exclamationmark.bubble.fill",
                 Color.orange,
-                l10n.t("github.item.changes_requested", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.changes_requested_self") : l10n.t("github.item.changes_requested", ["actor": actorDisplay]),
                 activity.excerpt
             )
         case .reviewed:
             return (
                 "eye.fill",
                 Color.indigo,
-                l10n.t("github.item.reviewed", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.reviewed_self") : l10n.t("github.item.reviewed", ["actor": actorDisplay]),
                 activity.excerpt
             )
         case .updated:
@@ -671,7 +671,7 @@ private struct WorkItemRowView: View {
             return (
                 "plus.circle.fill",
                 isUnread ? Color.green : Color.secondary,
-                l10n.t("github.item.opened", ["actor": actorDisplay]),
+                isYou ? l10n.t("github.item.opened_self") : l10n.t("github.item.opened", ["actor": actorDisplay]),
                 nil
             )
         }
