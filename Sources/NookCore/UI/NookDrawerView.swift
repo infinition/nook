@@ -297,6 +297,7 @@ private struct GitHubInboxTabView: View {
         coordinator.github.workItems.filter { item in
             switch coordinator.inboxFilter {
             case .all: return true
+            case .unread: return coordinator.github.unreadWorkItemIDs.contains(item.id)
             case .issues: return item.kind == .issue
             case .pullRequests: return item.kind == .pullRequest
             }
@@ -308,6 +309,9 @@ private struct GitHubInboxTabView: View {
         return grouped
             .map { (repo: $0.key, items: $0.value.sorted { $0.updatedAt > $1.updatedAt }) }
             .sorted { lhs, rhs in
+                let lhsUnread = lhs.items.contains { coordinator.github.unreadWorkItemIDs.contains($0.id) }
+                let rhsUnread = rhs.items.contains { coordinator.github.unreadWorkItemIDs.contains($0.id) }
+                if lhsUnread != rhsUnread { return lhsUnread }
                 let lhsLatest = lhs.items.first?.updatedAt ?? .distantPast
                 let rhsLatest = rhs.items.first?.updatedAt ?? .distantPast
                 return lhsLatest > rhsLatest
@@ -316,12 +320,17 @@ private struct GitHubInboxTabView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 filterPill(.all, title: l10n.t("github.filter.all"))
+                filterPill(
+                    .unread,
+                    title: l10n.t("github.filter.unread"),
+                    badgeCount: coordinator.github.inboxUnreadCount
+                )
                 filterPill(.issues, title: l10n.t("github.filter.issues"))
                 filterPill(.pullRequests, title: l10n.t("github.filter.prs"))
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if coordinator.settings.groupInboxByRepo && !groupedByRepo.isEmpty {
                     let repoNames = groupedByRepo.map(\.repo)
@@ -354,7 +363,50 @@ private struct GitHubInboxTabView: View {
                 .help(l10n.t("github.group_by_repo"))
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.top, 8)
+            .padding(.bottom, coordinator.github.inboxUnreadCount > 0 ? 6 : 8)
+
+            if coordinator.github.inboxUnreadCount > 0 {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+
+                    Text(l10n.plural("github.inbox.unread_count", count: coordinator.github.inboxUnreadCount))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.primary)
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            coordinator.markInboxRead()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 10.5))
+                            Text(l10n.t("github.inbox.mark_all_read"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help(l10n.t("app.mark_all_read"))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color.accentColor.opacity(0.20), lineWidth: 0.75)
+                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
 
             if filteredItems.isEmpty {
                 VStack(spacing: 8) {
@@ -362,7 +414,7 @@ private struct GitHubInboxTabView: View {
                     Image(systemName: "checkmark.seal")
                         .font(.system(size: 26))
                         .foregroundStyle(.secondary.opacity(0.7))
-                    Text(l10n.t("github.inbox.empty"))
+                    Text(l10n.t(coordinator.inboxFilter == .unread ? "github.inbox.empty_unread" : "github.inbox.empty"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -375,32 +427,46 @@ private struct GitHubInboxTabView: View {
                         if coordinator.settings.groupInboxByRepo {
                             ForEach(groupedByRepo, id: \.repo) { group in
                                 let isCollapsed = coordinator.isInboxRepoCollapsed(group.repo)
-                                let hasUnread = group.items.contains {
-                                    coordinator.github.unreadWorkItemIDs.contains($0.id)
+                                let unreadCount = group.items.reduce(0) { count, item in
+                                    count + (coordinator.github.unreadWorkItemIDs.contains(item.id) ? 1 : 0)
                                 }
                                 VStack(alignment: .leading, spacing: 5) {
                                     RepoFolderHeaderView(
                                         repoName: group.repo,
                                         itemCount: group.items.count,
+                                        unreadCount: unreadCount,
                                         isCollapsed: isCollapsed,
-                                        hasUnread: hasUnread,
-                                        helpText: l10n.t("github.toggle_folder")
-                                    ) {
-                                        withAnimation(.easeInOut(duration: 0.16)) {
-                                            coordinator.toggleInboxRepoCollapsed(group.repo)
+                                        helpText: l10n.t("github.toggle_folder"),
+                                        markRepoReadHelp: l10n.t("github.inbox.mark_repo_read"),
+                                        onToggle: {
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                coordinator.toggleInboxRepoCollapsed(group.repo)
+                                            }
+                                        },
+                                        onMarkRepoRead: {
+                                            withAnimation(.easeInOut(duration: 0.16)) {
+                                                coordinator.markRepoRead(group.repo)
+                                            }
                                         }
-                                    }
+                                    )
 
                                     if !isCollapsed {
                                         ForEach(group.items) { item in
                                             WorkItemRowView(
                                                 item: item,
+                                                viewerLogin: coordinator.github.viewerLogin,
                                                 showRepoName: false,
                                                 isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
-                                                l10n: l10n
-                                            ) {
-                                                coordinator.openWorkItem(item)
-                                            }
+                                                l10n: l10n,
+                                                onTap: {
+                                                    coordinator.openWorkItem(item)
+                                                },
+                                                onMarkRead: {
+                                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                                        coordinator.markWorkItemReadOnly(item)
+                                                    }
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -409,12 +475,19 @@ private struct GitHubInboxTabView: View {
                             ForEach(filteredItems) { item in
                                 WorkItemRowView(
                                     item: item,
+                                    viewerLogin: coordinator.github.viewerLogin,
                                     showRepoName: true,
                                     isUnread: coordinator.github.unreadWorkItemIDs.contains(item.id),
-                                    l10n: l10n
-                                ) {
-                                    coordinator.openWorkItem(item)
-                                }
+                                    l10n: l10n,
+                                    onTap: {
+                                        coordinator.openWorkItem(item)
+                                    },
+                                    onMarkRead: {
+                                        withAnimation(.easeInOut(duration: 0.16)) {
+                                            coordinator.markWorkItemReadOnly(item)
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -425,20 +498,30 @@ private struct GitHubInboxTabView: View {
         }
     }
 
-    private func filterPill(_ filter: InboxFilter, title: String) -> some View {
+    private func filterPill(_ filter: InboxFilter, title: String, badgeCount: Int = 0) -> some View {
         let selected = coordinator.inboxFilter == filter
         return Button {
             coordinator.inboxFilter = filter
         } label: {
-            Text(title)
-                .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    selected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06),
-                    in: Capsule()
-                )
-                .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                if badgeCount > 0 {
+                    Text(badgeCount > 99 ? "99+" : "\(badgeCount)")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 0.5)
+                        .background(Color.accentColor, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(
+                selected ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.06),
+                in: Capsule()
+            )
+            .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.85))
         }
         .buttonStyle(.plain)
     }
@@ -447,134 +530,278 @@ private struct GitHubInboxTabView: View {
 private struct RepoFolderHeaderView: View {
     let repoName: String
     let itemCount: Int
+    let unreadCount: Int
     let isCollapsed: Bool
-    let hasUnread: Bool
     let helpText: String
+    let markRepoReadHelp: String
     let onToggle: () -> Void
+    let onMarkRepoRead: () -> Void
 
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: onToggle) {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                    .frame(width: 10)
+        HStack(spacing: 4) {
+            Button(action: onToggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                        .frame(width: 10)
 
-                Image(systemName: isCollapsed ? "folder.fill" : "book.closed.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(isCollapsed ? Color.accentColor.opacity(0.85) : Color.secondary)
+                    Image(systemName: isCollapsed ? "folder.fill" : "book.closed.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(unreadCount > 0 ? Color.accentColor : Color.secondary)
 
-                Text(repoName)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isCollapsed ? Color.primary.opacity(0.9) : Color.secondary)
-                    .lineLimit(1)
+                    Text(repoName)
+                        .font(.system(size: 11, weight: unreadCount > 0 ? .bold : .semibold))
+                        .foregroundStyle(unreadCount > 0 ? Color.primary : Color.secondary)
+                        .lineLimit(1)
 
-                Spacer()
+                    Spacer()
 
-                if isCollapsed && hasUnread {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
+                    if unreadCount > 0 {
+                        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1)
+                            .background(Color.accentColor, in: Capsule())
+                    }
+
+                    Text("\(itemCount)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
                 }
-
-                Text("\(itemCount)")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.07), in: Capsule())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(
-                isHovered ? Color.primary.opacity(0.07) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 6)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(helpText)
+
+            if unreadCount > 0 && isHovered {
+                Button(action: onMarkRepoRead) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(markRepoReadHelp)
+                .padding(.trailing, 2)
+            }
         }
-        .buttonStyle(.plain)
+        .background(
+            isHovered ? Color.primary.opacity(0.07) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6)
+        )
         .onHover { isHovered = $0 }
-        .help(helpText)
     }
 }
 
 private struct WorkItemRowView: View {
     let item: GitHubWorkItem
+    let viewerLogin: String
     let showRepoName: Bool
     let isUnread: Bool
     @ObservedObject var l10n: L10n
     let onTap: () -> Void
+    let onMarkRead: () -> Void
 
     @State private var isHovered = false
 
+    private var activityVisual: (symbol: String, color: Color, summary: String, excerpt: String?) {
+        let activity = item.lastActivity ?? GitHubWorkItemActivity(
+            kind: .opened,
+            actorLogin: item.authorLogin,
+            excerpt: nil,
+            date: item.createdAt
+        )
+        let isYou = !viewerLogin.isEmpty && activity.actorLogin.lowercased() == viewerLogin.lowercased()
+        let actorDisplay = isYou ? l10n.t("github.activity.actor.you") : "@\(activity.actorLogin)"
+
+        switch activity.kind {
+        case .commented:
+            return (
+                "bubble.left.fill",
+                isYou ? Color.secondary : Color.accentColor,
+                l10n.t("github.item.commented", ["actor": actorDisplay]),
+                activity.excerpt
+            )
+        case .pushed:
+            return (
+                "arrow.up.circle.fill",
+                Color.purple,
+                l10n.t("github.item.pushed", ["actor": actorDisplay]),
+                activity.excerpt
+            )
+        case .approved:
+            return (
+                "checkmark.seal.fill",
+                Color.green,
+                l10n.t("github.item.approved", ["actor": actorDisplay]),
+                activity.excerpt
+            )
+        case .changesRequested:
+            return (
+                "exclamationmark.bubble.fill",
+                Color.orange,
+                l10n.t("github.item.changes_requested", ["actor": actorDisplay]),
+                activity.excerpt
+            )
+        case .reviewed:
+            return (
+                "eye.fill",
+                Color.indigo,
+                l10n.t("github.item.reviewed", ["actor": actorDisplay]),
+                activity.excerpt
+            )
+        case .updated:
+            return (
+                "pencil.circle.fill",
+                Color.secondary,
+                l10n.t("github.item.updated"),
+                nil
+            )
+        case .opened:
+            return (
+                "plus.circle.fill",
+                isUnread ? Color.green : Color.secondary,
+                l10n.t("github.item.opened", ["actor": actorDisplay]),
+                nil
+            )
+        }
+    }
+
     var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: item.kind == .pullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(item.kind == .pullRequest ? Color.purple : Color.green)
-                    .padding(.top, 2)
+        let visual = activityVisual
+        ZStack(alignment: .leading) {
+            Button(action: onTap) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: item.kind == .pullRequest ? "arrow.triangle.pull" : "smallcircle.filled.circle")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(
+                            (item.kind == .pullRequest ? Color.purple : Color.green)
+                                .opacity(isUnread ? 1.0 : 0.55)
+                        )
+                        .padding(.top, 2)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if isUnread {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 6, height: 6)
-                        }
-                        Text(item.title)
-                            .font(.system(size: 12, weight: isUnread ? .semibold : .medium))
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            if isUnread {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 7.5, height: 7.5)
+                            }
+                            Text(item.title)
+                                .font(.system(size: 12, weight: isUnread ? .bold : .regular))
+                                .foregroundStyle(isUnread ? Color.primary : Color.primary.opacity(0.68))
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
 
-                    HStack(spacing: 6) {
-                        if showRepoName {
-                            Text(item.repoShortName)
-                                .fontWeight(.semibold)
-                        }
-                        Text("#\(item.number)")
-                            .monospacedDigit()
-                        Text(item.authorLogin)
-                        if item.isDraft {
-                            Text(l10n.t("github.pr.draft"))
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.primary.opacity(0.10), in: Capsule())
-                        }
-                        Spacer()
-                        if item.commentCount > 0 {
-                            HStack(spacing: 2) {
-                                Image(systemName: "bubble.right")
-                                    .font(.system(size: 9))
-                                Text("\(item.commentCount)")
-                                    .monospacedDigit()
+                            Spacer(minLength: 4)
+
+                            if isUnread && isHovered {
+                                Spacer().frame(width: 18)
                             }
                         }
-                        Text(l10n.formatRelativeDate(item.updatedAt))
+
+                        // Who / What latest activity line + excerpt
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                Image(systemName: visual.symbol)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(visual.color.opacity(isUnread ? 1.0 : 0.72))
+                                Text(visual.summary)
+                                    .font(.system(size: 10.5, weight: isUnread ? .semibold : .medium))
+                                    .foregroundStyle(isUnread ? Color.primary.opacity(0.90) : Color.secondary)
+                                    .lineLimit(1)
+                            }
+                            if let excerpt = visual.excerpt, !excerpt.isEmpty {
+                                Text(excerpt)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(isUnread ? Color.primary.opacity(0.75) : Color.secondary.opacity(0.82))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            if showRepoName {
+                                Text(item.repoShortName)
+                                    .fontWeight(.semibold)
+                            }
+                            Text("#\(item.number)")
+                                .monospacedDigit()
+                            Text("@\(item.authorLogin)")
+                                .lineLimit(1)
+                            if item.isDraft {
+                                Text(l10n.t("github.pr.draft"))
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.primary.opacity(0.10), in: Capsule())
+                            }
+                            Spacer(minLength: 4)
+                            if item.commentCount > 0 {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "bubble.right")
+                                        .font(.system(size: 9))
+                                    Text("\(item.commentCount)")
+                                        .monospacedDigit()
+                                }
+                            }
+                            Text(l10n.formatRelativeDate(item.updatedAt))
+                                .fontWeight(isUnread ? .medium : .regular)
+                        }
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
                 }
+                .padding(.leading, isUnread ? 12 : 10)
+                .padding(.trailing, 10)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                (isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04)),
-                in: RoundedRectangle(cornerRadius: 9)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(isUnread ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06), lineWidth: 0.75)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if isUnread {
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(Color.accentColor)
+                    .frame(width: 3)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 3)
+            }
         }
-        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if isUnread && isHovered {
+                Button(action: onMarkRead) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(6)
+                }
+                .buttonStyle(.plain)
+                .help(l10n.t("github.inbox.mark_item_read"))
+            }
+        }
+        .background(
+            isUnread
+                ? Color.accentColor.opacity(isHovered ? 0.16 : 0.10)
+                : Color.primary.opacity(isHovered ? 0.06 : 0.025),
+            in: RoundedRectangle(cornerRadius: 9)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(
+                    isUnread ? Color.accentColor.opacity(0.42) : Color.primary.opacity(0.05),
+                    lineWidth: isUnread ? 1.0 : 0.75
+                )
+        )
         .onHover { isHovered = $0 }
     }
 }

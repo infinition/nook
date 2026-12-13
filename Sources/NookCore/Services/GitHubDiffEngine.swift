@@ -24,11 +24,23 @@ public enum GitHubDiffEngine {
         var snapshot = isSameAccount ? previous! : GitHubBaselineSnapshot(viewerLogin: viewerLogin, updatedAt: now)
         let hadSocialBaseline = isSameAccount && (!snapshot.repoStars.isEmpty || !snapshot.followers.isEmpty)
 
-        // 1. Unread work items (new or updated since last seen/read)
+        // 1. Unread work items (new or updated by someone else since last seen/read)
         var unread: Set<String> = []
+        let viewerLower = viewerLogin.lowercased()
+        func isViewerOwnLatestActivity(_ item: GitHubWorkItem) -> Bool {
+            guard !viewerLower.isEmpty, let activity = item.lastActivity else { return false }
+            let sameActor = activity.actorLogin.lowercased() == viewerLower
+            let coversLatest = abs(item.updatedAt.timeIntervalSince(activity.date)) <= 120
+            return sameActor && coversLatest
+        }
+
         if isSameAccount {
             for item in workItems {
                 let seenDate = snapshot.seenWorkItemDates[item.id] ?? snapshot.lastReadAt
+                if isViewerOwnLatestActivity(item) {
+                    snapshot.seenWorkItemDates[item.id] = max(seenDate, item.updatedAt)
+                    continue
+                }
                 if item.updatedAt > seenDate.addingTimeInterval(1.0) {
                     unread.insert(item.id)
                 }
@@ -37,7 +49,9 @@ public enum GitHubDiffEngine {
             // First sync: highlight items updated in the last 72 hours as unread without flooding old items.
             let recentCutoff = now.addingTimeInterval(-72 * 3600)
             for item in workItems {
-                if item.updatedAt >= recentCutoff {
+                if isViewerOwnLatestActivity(item) {
+                    snapshot.seenWorkItemDates[item.id] = item.updatedAt
+                } else if item.updatedAt >= recentCutoff {
                     unread.insert(item.id)
                 } else {
                     snapshot.seenWorkItemDates[item.id] = item.updatedAt
@@ -141,6 +155,33 @@ public enum GitHubDiffEngine {
         next.pendingStarDeltas = []
         next.pendingGainedFollowers = []
         next.pendingLostFollowers = []
+        next.updatedAt = now
+        return next
+    }
+
+    public static func markInboxRead(
+        snapshot: GitHubBaselineSnapshot,
+        workItems: [GitHubWorkItem],
+        now: Date = Date()
+    ) -> GitHubBaselineSnapshot {
+        var next = snapshot
+        next.lastReadAt = max(next.lastReadAt, now)
+        for item in workItems {
+            next.seenWorkItemDates[item.id] = max(item.updatedAt, now)
+        }
+        next.updatedAt = now
+        return next
+    }
+
+    public static func markWorkItemsRead(
+        snapshot: GitHubBaselineSnapshot,
+        items: [GitHubWorkItem],
+        now: Date = Date()
+    ) -> GitHubBaselineSnapshot {
+        var next = snapshot
+        for item in items {
+            next.seenWorkItemDates[item.id] = max(item.updatedAt, now)
+        }
         next.updatedAt = now
         return next
     }

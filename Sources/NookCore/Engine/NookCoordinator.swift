@@ -12,6 +12,7 @@ public enum GitHubSubTab: String, CaseIterable, Sendable {
 
 public enum InboxFilter: String, CaseIterable, Sendable {
     case all
+    case unread
     case issues
     case pullRequests
 }
@@ -272,13 +273,47 @@ public final class NookCoordinator: ObservableObject {
         if let url = item.url {
             NSWorkspace.shared.open(url)
         }
-        guard !isDemoMode else { return }
-        if var snap = persistedSnapshot {
-            snap = GitHubDiffEngine.markWorkItemRead(snapshot: snap, item: item)
-            persistedSnapshot = snap
-            snapshotStore.save(snap)
+        markWorkItemReadOnly(item)
+    }
+
+    public func markWorkItemReadOnly(_ item: GitHubWorkItem) {
+        guard !isDemoMode else {
+            github.unreadWorkItemIDs.remove(item.id)
+            return
         }
+        let base = persistedSnapshot ?? GitHubBaselineSnapshot(viewerLogin: github.viewerLogin)
+        let updated = GitHubDiffEngine.markWorkItemRead(snapshot: base, item: item)
+        persistedSnapshot = updated
+        snapshotStore.save(updated)
         github.unreadWorkItemIDs.remove(item.id)
+        updateShellIndicators()
+    }
+
+    public func markInboxRead() {
+        guard !isDemoMode else {
+            github.unreadWorkItemIDs = []
+            return
+        }
+        let base = persistedSnapshot ?? GitHubBaselineSnapshot(viewerLogin: github.viewerLogin)
+        let updated = GitHubDiffEngine.markInboxRead(snapshot: base, workItems: github.workItems)
+        persistedSnapshot = updated
+        snapshotStore.save(updated)
+        github.unreadWorkItemIDs = []
+        updateShellIndicators()
+    }
+
+    public func markRepoRead(_ repoFullName: String) {
+        let items = github.workItems.filter { $0.repoFullName == repoFullName }
+        guard !items.isEmpty else { return }
+        if !isDemoMode {
+            let base = persistedSnapshot ?? GitHubBaselineSnapshot(viewerLogin: github.viewerLogin)
+            let updated = GitHubDiffEngine.markWorkItemsRead(snapshot: base, items: items)
+            persistedSnapshot = updated
+            snapshotStore.save(updated)
+        }
+        for item in items {
+            github.unreadWorkItemIDs.remove(item.id)
+        }
         updateShellIndicators()
     }
 
@@ -544,7 +579,13 @@ public final class NookCoordinator: ObservableObject {
                     createdAt: now.addingTimeInterval(-3600),
                     commentCount: 3,
                     isDraft: false,
-                    labels: ["enhancement"]
+                    labels: ["enhancement"],
+                    lastActivity: GitHubWorkItemActivity(
+                        kind: .pushed,
+                        actorLogin: "alex-m",
+                        excerpt: "fix: clamp GPU bar scale on 128 GB systems",
+                        date: now.addingTimeInterval(-18 * 60)
+                    )
                 ),
                 GitHubWorkItem(
                     id: "iss-1",
@@ -558,7 +599,13 @@ public final class NookCoordinator: ObservableObject {
                     createdAt: now.addingTimeInterval(-7200),
                     commentCount: 2,
                     isDraft: false,
-                    labels: ["feature"]
+                    labels: ["feature"],
+                    lastActivity: GitHubWorkItemActivity(
+                        kind: .commented,
+                        actorLogin: "claire-d",
+                        excerpt: "Tested on M3 Max 64 GB, preset sticks cleanly after reboot.",
+                        date: now.addingTimeInterval(-95 * 60)
+                    )
                 ),
                 GitHubWorkItem(
                     id: "iss-2",
@@ -572,7 +619,13 @@ public final class NookCoordinator: ObservableObject {
                     createdAt: now.addingTimeInterval(-6 * 3600),
                     commentCount: 1,
                     isDraft: false,
-                    labels: ["battery"]
+                    labels: ["battery"],
+                    lastActivity: GitHubWorkItemActivity(
+                        kind: .commented,
+                        actorLogin: "devuser",
+                        excerpt: "Queued for the next release, thanks for the report.",
+                        date: now.addingTimeInterval(-4 * 3600)
+                    )
                 ),
                 GitHubWorkItem(
                     id: "pr-2",
@@ -586,7 +639,13 @@ public final class NookCoordinator: ObservableObject {
                     createdAt: now.addingTimeInterval(-9 * 3600),
                     commentCount: 0,
                     isDraft: true,
-                    labels: ["i18n"]
+                    labels: ["i18n"],
+                    lastActivity: GitHubWorkItemActivity(
+                        kind: .opened,
+                        actorLogin: "lukas-k",
+                        excerpt: nil,
+                        date: now.addingTimeInterval(-9 * 3600)
+                    )
                 )
             ],
             unreadWorkItemIDs: ["pr-1", "iss-1"],

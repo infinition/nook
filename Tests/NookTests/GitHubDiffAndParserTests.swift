@@ -168,4 +168,135 @@ final class GitHubDiffAndParserTests: XCTestCase {
         XCTAssertEqual(failures.first?.repoFullName, "dev/nook")
         XCTAssertEqual(failures.first?.checkName, "CI / build-and-test")
     }
+
+    func testActivityParsingAndSelfReplyUnreadHandling() {
+        let workData: [String: Any] = [
+            "issues": [
+                "nodes": [
+                    [
+                        "id": "ISS_COMMENT",
+                        "number": 15,
+                        "title": "Linux AppImage does not launch",
+                        "url": "https://github.com/dev/capybara/issues/15",
+                        "createdAt": "2026-12-13T21:00:00Z",
+                        "updatedAt": "2026-12-13T21:45:00Z",
+                        "author": ["login": "HazyHills"],
+                        "repository": ["nameWithOwner": "dev/capybara"],
+                        "comments": [
+                            "totalCount": 1,
+                            "nodes": [
+                                [
+                                    "author": ["login": "dev"],
+                                    "bodyText": "Fixed in v0.2.7,\nplease test!",
+                                    "createdAt": "2026-12-13T21:45:00Z",
+                                    "updatedAt": "2026-12-13T21:45:00Z"
+                                ]
+                            ]
+                        ],
+                        "labels": ["nodes": []]
+                    ]
+                ]
+            ],
+            "prs": [
+                "nodes": [
+                    [
+                        "id": "PR_PUSH",
+                        "number": 14,
+                        "title": "SysTick reload",
+                        "url": "https://github.com/dev/capybara/pull/14",
+                        "isDraft": false,
+                        "createdAt": "2026-12-13T18:00:00Z",
+                        "updatedAt": "2026-12-13T20:10:00Z",
+                        "author": ["login": "Jess-Doit"],
+                        "repository": ["nameWithOwner": "dev/capybara"],
+                        "comments": ["totalCount": 0, "nodes": []],
+                        "reviews": ["nodes": []],
+                        "commits": [
+                            "nodes": [
+                                [
+                                    "commit": [
+                                        "messageHeadline": "fix: model the SysTick reload",
+                                        "committedDate": "2026-12-13T20:10:00Z",
+                                        "author": ["user": ["login": "Jess-Doit"], "name": "Jess"]
+                                    ]
+                                ]
+                            ]
+                        ],
+                        "labels": ["nodes": []]
+                    ],
+                    [
+                        "id": "PR_APPROVED",
+                        "number": 16,
+                        "title": "Docs polish",
+                        "url": "https://github.com/dev/capybara/pull/16",
+                        "isDraft": false,
+                        "createdAt": "2026-12-13T19:00:00Z",
+                        "updatedAt": "2026-12-13T19:30:00Z",
+                        "author": ["login": "alex"],
+                        "repository": ["nameWithOwner": "dev/capybara"],
+                        "comments": ["totalCount": 0, "nodes": []],
+                        "reviews": [
+                            "nodes": [
+                                [
+                                    "author": ["login": "claire"],
+                                    "state": "APPROVED",
+                                    "bodyText": "Looks clean",
+                                    "submittedAt": "2026-12-13T19:30:00Z"
+                                ]
+                            ]
+                        ],
+                        "commits": ["nodes": []],
+                        "labels": ["nodes": []]
+                    ]
+                ]
+            ]
+        ]
+
+        let items = GitHubService.parseWorkItems(from: workData)
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+
+        XCTAssertEqual(byID["ISS_COMMENT"]?.lastActivity?.kind, .commented)
+        XCTAssertEqual(byID["ISS_COMMENT"]?.lastActivity?.actorLogin, "dev")
+        XCTAssertEqual(byID["ISS_COMMENT"]?.lastActivity?.excerpt, "Fixed in v0.2.7, please test!")
+
+        XCTAssertEqual(byID["PR_PUSH"]?.lastActivity?.kind, .pushed)
+        XCTAssertEqual(byID["PR_PUSH"]?.lastActivity?.actorLogin, "Jess-Doit")
+        XCTAssertEqual(byID["PR_PUSH"]?.lastActivity?.excerpt, "fix: model the SysTick reload")
+
+        XCTAssertEqual(byID["PR_APPROVED"]?.lastActivity?.kind, .approved)
+        XCTAssertEqual(byID["PR_APPROVED"]?.lastActivity?.actorLogin, "claire")
+        XCTAssertEqual(byID["PR_APPROVED"]?.lastActivity?.excerpt, "Looks clean")
+
+        let now = Date(timeIntervalSince1970: 1_797_200_000)
+        let out = GitHubDiffEngine.reconcile(
+            previous: GitHubBaselineSnapshot(viewerLogin: "dev", lastReadAt: Date(timeIntervalSince1970: 0)),
+            viewerLogin: "dev",
+            workItems: items,
+            currentRepoStars: ["dev/capybara": 12],
+            repoURLs: [:],
+            currentFollowers: nil,
+            now: now
+        )
+        XCTAssertFalse(out.unreadWorkItemIDs.contains("ISS_COMMENT"))
+        XCTAssertTrue(out.unreadWorkItemIDs.contains("PR_PUSH"))
+        XCTAssertTrue(out.unreadWorkItemIDs.contains("PR_APPROVED"))
+
+        var snapWithStars = out.updatedSnapshot
+        snapWithStars.pendingStarDeltas = [
+            GitHubStarDelta(repoFullName: "dev/capybara", delta: 3, totalStars: 15, urlString: "https://github.com/dev/capybara")
+        ]
+        let inboxCleared = GitHubDiffEngine.markInboxRead(snapshot: snapWithStars, workItems: items, now: now)
+        XCTAssertEqual(inboxCleared.pendingStarDeltas.count, 1)
+
+        let afterClear = GitHubDiffEngine.reconcile(
+            previous: inboxCleared,
+            viewerLogin: "dev",
+            workItems: items,
+            currentRepoStars: nil,
+            repoURLs: [:],
+            currentFollowers: nil,
+            now: now.addingTimeInterval(60)
+        )
+        XCTAssertTrue(afterClear.unreadWorkItemIDs.isEmpty)
+    }
 }

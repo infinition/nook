@@ -5,6 +5,35 @@ public enum GitHubWorkItemKind: String, Codable, Sendable, Equatable {
     case pullRequest
 }
 
+public enum GitHubWorkItemActivityKind: String, Codable, Sendable, Equatable {
+    case opened
+    case commented
+    case pushed
+    case approved
+    case changesRequested
+    case reviewed
+    case updated
+}
+
+public struct GitHubWorkItemActivity: Codable, Equatable, Sendable {
+    public let kind: GitHubWorkItemActivityKind
+    public let actorLogin: String
+    public let excerpt: String?
+    public let date: Date
+
+    public init(
+        kind: GitHubWorkItemActivityKind,
+        actorLogin: String,
+        excerpt: String? = nil,
+        date: Date
+    ) {
+        self.kind = kind
+        self.actorLogin = actorLogin
+        self.excerpt = excerpt
+        self.date = date
+    }
+}
+
 public struct GitHubWorkItem: Identifiable, Codable, Equatable, Sendable {
     public let id: String
     public let kind: GitHubWorkItemKind
@@ -18,6 +47,7 @@ public struct GitHubWorkItem: Identifiable, Codable, Equatable, Sendable {
     public let commentCount: Int
     public let isDraft: Bool
     public let labels: [String]
+    public let lastActivity: GitHubWorkItemActivity?
 
     public var repoShortName: String {
         repoFullName.split(separator: "/").last.map(String.init) ?? repoFullName
@@ -39,7 +69,8 @@ public struct GitHubWorkItem: Identifiable, Codable, Equatable, Sendable {
         createdAt: Date,
         commentCount: Int = 0,
         isDraft: Bool = false,
-        labels: [String] = []
+        labels: [String] = [],
+        lastActivity: GitHubWorkItemActivity? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +84,7 @@ public struct GitHubWorkItem: Identifiable, Codable, Equatable, Sendable {
         self.commentCount = commentCount
         self.isDraft = isDraft
         self.labels = labels
+        self.lastActivity = lastActivity
     }
 }
 

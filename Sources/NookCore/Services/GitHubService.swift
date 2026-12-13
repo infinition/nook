@@ -115,7 +115,7 @@ public final class GitHubService: @unchecked Sendable {
     private func fetchOpenWorkItems(token: String, login: String) async throws -> [GitHubWorkItem] {
         let query = """
         query($issueQuery: String!, $prQuery: String!) {
-          issues: search(query: $issueQuery, type: ISSUE, first: 35) {
+          issues: search(query: $issueQuery, type: ISSUE, first: 50) {
             nodes {
               ... on Issue {
                 id
@@ -126,12 +126,20 @@ public final class GitHubService: @unchecked Sendable {
                 updatedAt
                 author { login }
                 repository { nameWithOwner }
-                comments { totalCount }
+                comments(last: 1) {
+                  totalCount
+                  nodes {
+                    author { login }
+                    bodyText
+                    createdAt
+                    updatedAt
+                  }
+                }
                 labels(first: 3) { nodes { name } }
               }
             }
           }
-          prs: search(query: $prQuery, type: ISSUE, first: 35) {
+          prs: search(query: $prQuery, type: ISSUE, first: 50) {
             nodes {
               ... on PullRequest {
                 id
@@ -143,7 +151,35 @@ public final class GitHubService: @unchecked Sendable {
                 updatedAt
                 author { login }
                 repository { nameWithOwner }
-                comments { totalCount }
+                comments(last: 1) {
+                  totalCount
+                  nodes {
+                    author { login }
+                    bodyText
+                    createdAt
+                    updatedAt
+                  }
+                }
+                reviews(last: 1) {
+                  nodes {
+                    author { login }
+                    state
+                    bodyText
+                    submittedAt
+                  }
+                }
+                commits(last: 1) {
+                  nodes {
+                    commit {
+                      messageHeadline
+                      committedDate
+                      author {
+                        user { login }
+                        name
+                      }
+                    }
+                  }
+                }
                 labels(first: 3) { nodes { name } }
               }
             }
@@ -371,10 +407,19 @@ public final class GitHubService: @unchecked Sendable {
         let author = (node["author"] as? [String: Any])?["login"] as? String ?? "ghost"
         let updatedAt = parseISO8601(node["updatedAt"] as? String) ?? Date()
         let createdAt = parseISO8601(node["createdAt"] as? String) ?? updatedAt
-        let comments = (node["comments"] as? [String: Any])?["totalCount"] as? Int ?? 0
+        let commentsObj = node["comments"] as? [String: Any]
+        let comments = commentsObj?["totalCount"] as? Int ?? 0
         let isDraft = node["isDraft"] as? Bool ?? false
         let labelNodes = (node["labels"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []
         let labels = labelNodes.compactMap { $0["name"] as? String }
+        let lastActivity = parseLastActivity(
+            node: node,
+            commentsObj: commentsObj,
+            kind: kind,
+            authorLogin: author,
+            createdAt: createdAt,
+            updatedAt: updatedAt
+        )
 
         return GitHubWorkItem(
             id: id,
@@ -388,8 +433,90 @@ public final class GitHubService: @unchecked Sendable {
             createdAt: createdAt,
             commentCount: comments,
             isDraft: isDraft,
-            labels: labels
+            labels: labels,
+            lastActivity: lastActivity
         )
+    }
+
+    private static func parseLastActivity(
+        node: [String: Any],
+        commentsObj: [String: Any]?,
+        kind: GitHubWorkItemKind,
+        authorLogin: String,
+        createdAt: Date,
+        updatedAt: Date
+    ) -> GitHubWorkItemActivity {
+        var candidates: [GitHubWorkItemActivity] = []
+
+        if let commentNodes = commentsObj?["nodes"] as? [[String: Any]],
+           let latest = commentNodes.last {
+            let actor = (latest["author"] as? [String: Any])?["login"] as? String ?? "ghost"
+            let date = parseISO8601(latest["updatedAt"] as? String)
+                ?? parseISO8601(latest["createdAt"] as? String)
+                ?? updatedAt
+            let excerpt = cleanExcerpt(latest["bodyText"] as? String)
+            candidates.append(
+                GitHubWorkItemActivity(kind: .commented, actorLogin: actor, excerpt: excerpt, date: date)
+            )
+        }
+
+        if kind == .pullRequest {
+            if let reviewNodes = (node["reviews"] as? [String: Any])?["nodes"] as? [[String: Any]],
+               let latest = reviewNodes.last {
+                let actor = (latest["author"] as? [String: Any])?["login"] as? String ?? "ghost"
+                let state = (latest["state"] as? String)?.uppercased() ?? ""
+                let activityKind: GitHubWorkItemActivityKind
+                switch state {
+                case "APPROVED": activityKind = .approved
+                case "CHANGES_REQUESTED": activityKind = .changesRequested
+                default: activityKind = .reviewed
+                }
+                let date = parseISO8601(latest["submittedAt"] as? String) ?? updatedAt
+                let excerpt = cleanExcerpt(latest["bodyText"] as? String)
+                candidates.append(
+                    GitHubWorkItemActivity(kind: activityKind, actorLogin: actor, excerpt: excerpt, date: date)
+                )
+            }
+
+            if let commitNodes = (node["commits"] as? [String: Any])?["nodes"] as? [[String: Any]],
+               let latestCommit = commitNodes.last?["commit"] as? [String: Any],
+               let committedDate = parseISO8601(latestCommit["committedDate"] as? String),
+               committedDate > createdAt.addingTimeInterval(30) {
+                let commitAuthor = latestCommit["author"] as? [String: Any]
+                let userLogin = (commitAuthor?["user"] as? [String: Any])?["login"] as? String
+                let rawName = commitAuthor?["name"] as? String
+                let actor = userLogin ?? rawName ?? authorLogin
+                let excerpt = cleanExcerpt(latestCommit["messageHeadline"] as? String)
+                candidates.append(
+                    GitHubWorkItemActivity(kind: .pushed, actorLogin: actor, excerpt: excerpt, date: committedDate)
+                )
+            }
+        }
+
+        if let newest = candidates.max(by: { $0.date < $1.date }) {
+            return newest
+        }
+
+        if updatedAt.timeIntervalSince(createdAt) > 120 {
+            return GitHubWorkItemActivity(kind: .updated, actorLogin: authorLogin, excerpt: nil, date: updatedAt)
+        }
+
+        return GitHubWorkItemActivity(kind: .opened, actorLogin: authorLogin, excerpt: nil, date: createdAt)
+    }
+
+    private static func cleanExcerpt(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let collapsed = raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        let limit = 92
+        if collapsed.count <= limit {
+            return collapsed
+        }
+        let idx = collapsed.index(collapsed.startIndex, offsetBy: limit - 1)
+        return String(collapsed[..<idx]).trimmingCharacters(in: .whitespaces) + "..."
     }
 
     public static func parseFailedWorkflows(from data: [String: Any]) -> [GitHubWorkflowFailure] {
