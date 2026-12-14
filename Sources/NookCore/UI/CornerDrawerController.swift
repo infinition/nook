@@ -51,10 +51,7 @@ public final class CornerDrawerController: NSObject {
         drawerPanel?.contentViewController = nil
         drawerPanel = nil
 
-        peekPanel?.orderOut(nil)
-        peekPanel = nil
-        peekView = nil
-
+        teardownPeekPanel()
         teardownSensorPanels()
     }
 
@@ -123,8 +120,10 @@ public final class CornerDrawerController: NSObject {
             Task { @MainActor in
                 guard let self, !self.isDrawerVisible else { return }
                 self.drawerPanel?.orderOut(nil)
-                // Release SwiftUI hosting tree while closed to keep idle memory footprint low.
+                // Release SwiftUI hosting tree and window while closed so the next
+                // open creates a fresh panel attached to the active Space.
                 self.drawerPanel?.contentViewController = nil
+                self.drawerPanel = nil
                 self.updateCornerVisibility()
             }
         }
@@ -165,6 +164,7 @@ public final class CornerDrawerController: NSObject {
     }
 
     private func setupPeekPanel() {
+        teardownPeekPanel()
         let screen = targetScreen()
         let hiddenFrame = CornerGeometry.peekPanelFrame(progress: 0, screenFrame: screen.frame, corner: activeCorner)
         let panel = CornerFloatingPanel(contentRect: hiddenFrame, isPeekPanel: true)
@@ -178,6 +178,19 @@ public final class CornerDrawerController: NSObject {
         panel.contentView = view
         self.peekPanel = panel
         self.peekView = view
+    }
+
+    private func ensurePeekPanel() {
+        if peekPanel == nil {
+            setupPeekPanel()
+        }
+    }
+
+    private func teardownPeekPanel() {
+        peekPanel?.orderOut(nil)
+        peekPanel?.contentView = nil
+        peekPanel = nil
+        peekView = nil
     }
 
     private func updateSensorPanelsVisibility() {
@@ -194,11 +207,10 @@ public final class CornerDrawerController: NSObject {
     private func updateCornerVisibility() {
         updateSensorPanelsVisibility()
 
-        guard let peekPanel, let peekView else { return }
         let enabled = coordinator.settings.cornerTriggerEnabled
 
         if isDrawerVisible {
-            peekPanel.orderOut(nil)
+            teardownPeekPanel()
             return
         }
 
@@ -207,6 +219,8 @@ public final class CornerDrawerController: NSObject {
         }
 
         if enabled && coordinator.settings.showAmbientCornerBadge && currentBadgeCount > 0 {
+            ensurePeekPanel()
+            guard let peekPanel, let peekView else { return }
             let screen = targetScreen()
             let ambientFrame = CornerGeometry.ambientBadgeFrame(
                 screenFrame: screen.frame,
@@ -218,13 +232,14 @@ public final class CornerDrawerController: NSObject {
             peekPanel.alphaValue = 0.94
             peekPanel.orderFrontRegardless()
         } else {
-            peekPanel.orderOut(nil)
+            teardownPeekPanel()
         }
     }
 
     private func handleCornerEntered() {
         guard coordinator.settings.cornerTriggerEnabled, !isDrawerVisible else { return }
         isPeeking = true
+        ensurePeekPanel()
 
         let screen = targetScreen()
         let corner = activeCorner
@@ -312,6 +327,7 @@ public final class CornerDrawerController: NSObject {
             } completionHandler: { [weak self] in
                 Task { @MainActor in
                     guard let self, !self.isPeeking, !self.isDrawerVisible else { return }
+                    self.teardownPeekPanel()
                     self.updateCornerVisibility()
                 }
             }
@@ -319,7 +335,7 @@ public final class CornerDrawerController: NSObject {
     }
 
     private func hidePeekPanelImmediately() {
-        peekPanel?.orderOut(nil)
+        teardownPeekPanel()
     }
 
     private func scheduleDwellOpen() {
@@ -414,13 +430,12 @@ public final class CornerDrawerController: NSObject {
         cancelDwell()
         if isDrawerVisible {
             closeDrawer()
-        } else if isPeeking {
-            isPeeking = false
-            hidePeekPanelImmediately()
-            updateCornerVisibility()
-        } else {
-            updateCornerVisibility()
+            return
         }
+        isPeeking = false
+        // Panels are bound to a single Space now, so rebuild them for the active one.
+        teardownPeekPanel()
+        updateCornerVisibility()
     }
 
     private func repositionCornerPanels(animatedDrawerMove: Bool) {
@@ -503,7 +518,9 @@ private final class CornerFloatingPanel: NSPanel {
         level = isPeekPanel
             ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
             : .floating
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        // Peek and drawer belong to the Space where they are shown. Recreating
+        // them when hidden avoids AppKit pinning a reused panel to an old Space.
+        collectionBehavior = [.moveToActiveSpace, .ignoresCycle, .fullScreenAuxiliary]
     }
 
     override var canBecomeKey: Bool { allowKey }
