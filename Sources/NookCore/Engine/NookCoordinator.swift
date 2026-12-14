@@ -478,6 +478,7 @@ public final class NookCoordinator: ObservableObject {
         let loginChanged = next.launchAtLogin != settings.launchAtLogin
         let menuBarChanged = next.showMenuBarIcon != settings.showMenuBarIcon
         let cornerChanged = next.cornerTriggerEnabled != settings.cornerTriggerEnabled
+            || next.triggerCorner != settings.triggerCorner
             || next.showAmbientCornerBadge != settings.showAmbientCornerBadge
         let workflowsEnabledNow = !settings.monitorFailedWorkflows && next.monitorFailedWorkflows
 

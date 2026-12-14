@@ -27,6 +27,68 @@ final class CornerGeometryAndSettingsTests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.height, smallVisible.height)
     }
 
+    func testAllFourCornersGeometry() {
+        let screen = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+        let visible = CGRect(x: 0, y: 60, width: 1800, height: 1072) // menu bar at top, dock at bottom
+
+        let expectations: [(TriggerCorner, CGPoint)] = [
+            (.bottomRight, CGPoint(x: screen.maxX, y: screen.minY)),
+            (.bottomLeft, CGPoint(x: screen.minX, y: screen.minY)),
+            (.topRight, CGPoint(x: screen.maxX, y: screen.maxY)),
+            (.topLeft, CGPoint(x: screen.minX, y: screen.maxY))
+        ]
+
+        for (corner, anchor) in expectations {
+            // Sensor hitbox touches the expected corner
+            let sensor = CornerGeometry.sensorFrame(screenFrame: screen, corner: corner)
+            XCTAssertEqual(corner.isLeft ? sensor.minX : sensor.maxX, anchor.x)
+            XCTAssertEqual(corner.isTop ? sensor.maxY : sensor.minY, anchor.y)
+
+            // Peek progress reaches 1.0 at the corner anchor and 0.0 at screen center
+            XCTAssertEqual(CornerGeometry.peekProgress(cursor: anchor, screenFrame: screen, corner: corner), 1.0)
+            XCTAssertEqual(CornerGeometry.peekProgress(cursor: CGPoint(x: 900, y: 580), screenFrame: screen, corner: corner), 0.0)
+
+            // Peek card at progress 1.0 sits inside screen bounds
+            let peekFull = CornerGeometry.peekPanelFrame(progress: 1.0, screenFrame: screen, corner: corner)
+            XCTAssertTrue(screen.contains(peekFull))
+
+            // Ambient badge sits inside visible frame for top corners (below menu bar)
+            let badge = CornerGeometry.ambientBadgeFrame(screenFrame: screen, visibleFrame: visible, corner: corner)
+            if corner.isTop {
+                XCTAssertLessThanOrEqual(badge.maxY, visible.maxY)
+            } else {
+                XCTAssertGreaterThanOrEqual(badge.minY, screen.minY)
+            }
+
+            // Expanded drawer stays inside visible frame and anchors to the chosen corner
+            let expanded = CornerGeometry.drawerExpandedFrame(visibleFrame: visible, corner: corner)
+            XCTAssertTrue(visible.contains(expanded))
+            if corner.isLeft {
+                XCTAssertEqual(expanded.minX, visible.minX + CornerGeometry.drawerMargin)
+            } else {
+                XCTAssertEqual(expanded.maxX, visible.maxX - CornerGeometry.drawerMargin)
+            }
+            if corner.isTop {
+                XCTAssertEqual(expanded.maxY, visible.maxY - CornerGeometry.drawerMargin)
+            } else {
+                XCTAssertEqual(expanded.minY, visible.minY + CornerGeometry.drawerMargin)
+            }
+
+            // Collapsed frame offsets toward the active corner
+            let collapsed = CornerGeometry.drawerCollapsedFrame(expandedFrame: expanded, corner: corner)
+            if corner.isLeft {
+                XCTAssertLessThan(collapsed.minX, expanded.minX)
+            } else {
+                XCTAssertGreaterThan(collapsed.minX, expanded.minX)
+            }
+            if corner.isTop {
+                XCTAssertGreaterThan(collapsed.minY, expanded.minY)
+            } else {
+                XCTAssertLessThan(collapsed.minY, expanded.minY)
+            }
+        }
+    }
+
     func testSettingsStoreRoundTrip() {
         let suite = "com.infinition.Nook.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -35,6 +97,7 @@ final class CornerGeometryAndSettingsTests: XCTestCase {
         let store = SettingsStore(defaults: defaults, storageKey: "settings")
         let custom = NookSettings(
             cornerTriggerEnabled: false,
+            triggerCorner: .topLeft,
             showAmbientCornerBadge: false,
             cornerSensitivity: .fast,
             showMenuBarIcon: true,
@@ -47,6 +110,31 @@ final class CornerGeometryAndSettingsTests: XCTestCase {
         )
         store.save(custom)
         XCTAssertEqual(store.load(), custom)
+
+        // Default trigger corner is bottom-right
+        XCTAssertEqual(NookSettings().triggerCorner, .bottomRight)
+
+        // Legacy saved settings without triggerCorner decode cleanly and default to bottomRight
+        let legacyJSON = """
+        {
+            "cornerTriggerEnabled": true,
+            "showAmbientCornerBadge": false,
+            "cornerSensitivity": "deliberate",
+            "showMenuBarIcon": true,
+            "refreshIntervalMinutes": 15,
+            "monitorFailedWorkflows": true,
+            "trackStarsAndFollowers": false,
+            "groupInboxByRepo": true,
+            "launchAtLogin": false,
+            "language": "fr"
+        }
+        """.data(using: .utf8)!
+        defaults.set(legacyJSON, forKey: "settings")
+        let migrated = store.load()
+        XCTAssertEqual(migrated.triggerCorner, .bottomRight)
+        XCTAssertEqual(migrated.cornerSensitivity, .deliberate)
+        XCTAssertEqual(migrated.refreshIntervalMinutes, 15)
+        XCTAssertEqual(migrated.language, .fr)
 
         // Invalid interval falls back safely to 60 minutes
         let clamped = NookSettings(refreshIntervalMinutes: 999)

@@ -5,8 +5,7 @@ import SwiftUI
 public final class CornerDrawerController: NSObject {
     private unowned let coordinator: NookCoordinator
 
-    private var sensorPanel: CornerSensorPanel?
-    private var sensorView: CornerSensorView?
+    private var sensorPanels: [CornerSensorPanel] = []
     private var peekPanel: CornerFloatingPanel?
     private var peekView: CornerPeekCardView?
     private var drawerPanel: CornerFloatingPanel?
@@ -15,10 +14,15 @@ public final class CornerDrawerController: NSObject {
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
 
     private var isPeeking = false
     private var isDrawerVisible = false
     private var currentBadgeCount = 0
+
+    private var activeCorner: TriggerCorner {
+        coordinator.settings.triggerCorner
+    }
 
     public init(coordinator: NookCoordinator) {
         self.coordinator = coordinator
@@ -26,9 +30,9 @@ public final class CornerDrawerController: NSObject {
     }
 
     public func install() {
-        setupSensorPanel()
+        setupSensorPanels()
         setupPeekPanel()
-        installScreenObserver()
+        installScreenAndSpaceObservers()
         refreshConfiguration()
     }
 
@@ -39,6 +43,10 @@ public final class CornerDrawerController: NSObject {
             NotificationCenter.default.removeObserver(obs)
             screenObserver = nil
         }
+        if let obs = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+            spaceObserver = nil
+        }
         drawerPanel?.orderOut(nil)
         drawerPanel?.contentViewController = nil
         drawerPanel = nil
@@ -47,13 +55,11 @@ public final class CornerDrawerController: NSObject {
         peekPanel = nil
         peekView = nil
 
-        sensorPanel?.orderOut(nil)
-        sensorPanel = nil
-        sensorView = nil
+        teardownSensorPanels()
     }
 
     public func refreshConfiguration() {
-        repositionCornerPanels()
+        repositionCornerPanels(animatedDrawerMove: true)
         updateCornerVisibility()
     }
 
@@ -63,7 +69,7 @@ public final class CornerDrawerController: NSObject {
         updateCornerVisibility()
     }
 
-    // MARK: - Open & Close Drawer With Smooth Bottom-Right Corner Animation
+    // MARK: - Open & Close Drawer With Smooth Corner Animation
 
     public func openDrawer() {
         guard !isDrawerVisible else { return }
@@ -72,8 +78,9 @@ public final class CornerDrawerController: NSObject {
         hidePeekPanelImmediately()
 
         let screen = targetScreen()
-        let expandedFrame = CornerGeometry.drawerExpandedFrame(visibleFrame: screen.visibleFrame)
-        let startFrame = CornerGeometry.drawerCollapsedFrame(expandedFrame: expandedFrame)
+        let corner = activeCorner
+        let expandedFrame = CornerGeometry.drawerExpandedFrame(visibleFrame: screen.visibleFrame, corner: corner)
+        let startFrame = CornerGeometry.drawerCollapsedFrame(expandedFrame: expandedFrame, corner: corner)
 
         let panel = drawerPanel ?? makeDrawerPanel(frame: expandedFrame)
         let hosting = NSHostingController(rootView: NookDrawerView(coordinator: coordinator))
@@ -86,6 +93,7 @@ public final class CornerDrawerController: NSObject {
 
         isDrawerVisible = true
         coordinator.setDrawerOpenState(true)
+        updateCornerVisibility()
         installDrawerDismissMonitors()
 
         NSAnimationContext.runAnimationGroup { ctx in
@@ -102,7 +110,9 @@ public final class CornerDrawerController: NSObject {
         isDrawerVisible = false
         coordinator.setDrawerOpenState(false)
 
-        let endFrame = CornerGeometry.drawerCollapsedFrame(expandedFrame: panel.frame)
+        let endFrame = CornerGeometry.drawerCollapsedFrame(expandedFrame: panel.frame, corner: activeCorner)
+        // Re-arm corner sensors right away so reopening on the current or next Space works without delay.
+        updateSensorPanelsVisibility()
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.20
@@ -120,36 +130,44 @@ public final class CornerDrawerController: NSObject {
         }
     }
 
-    // MARK: - Corner Sensor & Progressive Peek
+    // MARK: - Corner Sensors (Per Screen, All Spaces) & Progressive Peek
 
-    private func setupSensorPanel() {
-        let screen = targetScreen()
-        let size = CornerGeometry.triggerCornerSize
-        let frame = CGRect(x: screen.frame.maxX - size, y: screen.frame.minY, width: size, height: size)
+    private func setupSensorPanels() {
+        teardownSensorPanels()
+        let corner = activeCorner
+        for screen in NSScreen.screens {
+            let frame = CornerGeometry.sensorFrame(screenFrame: screen.frame, corner: corner)
+            let panel = CornerSensorPanel(contentRect: frame)
+            let view = CornerSensorView(frame: NSRect(origin: .zero, size: frame.size))
+            view.onEntered = { [weak self] in
+                self?.handleCornerEntered()
+            }
+            view.onMoved = { [weak self] globalPoint in
+                self?.handleCornerMoved(globalPoint: globalPoint)
+            }
+            view.onExited = { [weak self] in
+                self?.handleCornerExited()
+            }
+            view.onClicked = { [weak self] in
+                self?.openDrawer()
+            }
+            panel.contentView = view
+            sensorPanels.append(panel)
+        }
+    }
 
-        let panel = CornerSensorPanel(contentRect: frame)
-        let view = CornerSensorView(frame: NSRect(origin: .zero, size: frame.size))
-        view.onEntered = { [weak self] in
-            self?.handleCornerEntered()
+    private func teardownSensorPanels() {
+        for panel in sensorPanels {
+            panel.orderOut(nil)
+            panel.contentView = nil
         }
-        view.onMoved = { [weak self] globalPoint in
-            self?.handleCornerMoved(globalPoint: globalPoint)
-        }
-        view.onExited = { [weak self] in
-            self?.handleCornerExited()
-        }
-        view.onClicked = { [weak self] in
-            self?.openDrawer()
-        }
-        panel.contentView = view
-        self.sensorPanel = panel
-        self.sensorView = view
+        sensorPanels.removeAll()
     }
 
     private func setupPeekPanel() {
         let screen = targetScreen()
-        let hiddenFrame = CornerGeometry.peekPanelFrame(progress: 0, screenFrame: screen.frame)
-        let panel = CornerFloatingPanel(contentRect: hiddenFrame)
+        let hiddenFrame = CornerGeometry.peekPanelFrame(progress: 0, screenFrame: screen.frame, corner: activeCorner)
+        let panel = CornerFloatingPanel(contentRect: hiddenFrame, isPeekPanel: true)
         let view = CornerPeekCardView(frame: NSRect(origin: .zero, size: hiddenFrame.size))
         view.onClicked = { [weak self] in
             self?.openDrawer()
@@ -162,15 +180,22 @@ public final class CornerDrawerController: NSObject {
         self.peekView = view
     }
 
-    private func updateCornerVisibility() {
-        guard let sensorPanel, let peekPanel, let peekView else { return }
+    private func updateSensorPanelsVisibility() {
         let enabled = coordinator.settings.cornerTriggerEnabled
-
-        if enabled && !isDrawerVisible {
-            sensorPanel.orderFrontRegardless()
-        } else {
-            sensorPanel.orderOut(nil)
+        for panel in sensorPanels {
+            if enabled && !isDrawerVisible {
+                panel.orderFrontRegardless()
+            } else {
+                panel.orderOut(nil)
+            }
         }
+    }
+
+    private func updateCornerVisibility() {
+        updateSensorPanelsVisibility()
+
+        guard let peekPanel, let peekView else { return }
+        let enabled = coordinator.settings.cornerTriggerEnabled
 
         if isDrawerVisible {
             peekPanel.orderOut(nil)
@@ -183,7 +208,11 @@ public final class CornerDrawerController: NSObject {
 
         if enabled && coordinator.settings.showAmbientCornerBadge && currentBadgeCount > 0 {
             let screen = targetScreen()
-            let ambientFrame = CornerGeometry.ambientBadgeFrame(screenFrame: screen.frame)
+            let ambientFrame = CornerGeometry.ambientBadgeFrame(
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                corner: activeCorner
+            )
             peekView.update(badgeCount: currentBadgeCount, isAmbientOnly: true)
             peekPanel.setFrame(ambientFrame, display: true)
             peekPanel.alphaValue = 0.94
@@ -198,14 +227,18 @@ public final class CornerDrawerController: NSObject {
         isPeeking = true
 
         let screen = targetScreen()
+        let corner = activeCorner
         let cursor = NSEvent.mouseLocation
-        let progress = max(0.65, CornerGeometry.peekProgress(cursor: cursor, screenFrame: screen.frame))
-        let targetFrame = CornerGeometry.peekPanelFrame(progress: progress, screenFrame: screen.frame)
+        let progress = max(0.65, CornerGeometry.peekProgress(cursor: cursor, screenFrame: screen.frame, corner: corner))
+        let targetFrame = CornerGeometry.peekPanelFrame(progress: progress, screenFrame: screen.frame, corner: corner)
 
         peekView?.update(badgeCount: currentBadgeCount, isAmbientOnly: false)
         if let peekPanel {
             if !peekPanel.isVisible {
-                peekPanel.setFrame(CornerGeometry.peekPanelFrame(progress: 0.15, screenFrame: screen.frame), display: false)
+                peekPanel.setFrame(
+                    CornerGeometry.peekPanelFrame(progress: 0.15, screenFrame: screen.frame, corner: corner),
+                    display: false
+                )
                 peekPanel.alphaValue = 0.0
                 peekPanel.orderFrontRegardless()
             }
@@ -223,8 +256,9 @@ public final class CornerDrawerController: NSObject {
     private func handleCornerMoved(globalPoint: CGPoint) {
         guard isPeeking, !isDrawerVisible, let peekPanel else { return }
         let screen = targetScreen()
-        let progress = max(0.55, CornerGeometry.peekProgress(cursor: globalPoint, screenFrame: screen.frame))
-        let frame = CornerGeometry.peekPanelFrame(progress: progress, screenFrame: screen.frame)
+        let corner = activeCorner
+        let progress = max(0.55, CornerGeometry.peekProgress(cursor: globalPoint, screenFrame: screen.frame, corner: corner))
+        let frame = CornerGeometry.peekPanelFrame(progress: progress, screenFrame: screen.frame, corner: corner)
         peekPanel.setFrame(frame, display: true)
     }
 
@@ -242,7 +276,7 @@ public final class CornerDrawerController: NSObject {
     private func handlePeekCardExited() {
         guard isPeeking, !isDrawerVisible else { return }
         let cursor = NSEvent.mouseLocation
-        if let sensorFrame = sensorPanel?.frame, sensorFrame.contains(cursor) {
+        if sensorPanels.contains(where: { $0.frame.contains(cursor) }) {
             return
         }
         cancelDwell()
@@ -253,9 +287,14 @@ public final class CornerDrawerController: NSObject {
         isPeeking = false
         guard let peekPanel else { return }
         let screen = targetScreen()
+        let corner = activeCorner
 
         if coordinator.settings.showAmbientCornerBadge && currentBadgeCount > 0 {
-            let ambientFrame = CornerGeometry.ambientBadgeFrame(screenFrame: screen.frame)
+            let ambientFrame = CornerGeometry.ambientBadgeFrame(
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                corner: corner
+            )
             peekView?.update(badgeCount: currentBadgeCount, isAmbientOnly: true)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
@@ -264,7 +303,7 @@ public final class CornerDrawerController: NSObject {
                 peekPanel.animator().alphaValue = 0.94
             }
         } else {
-            let hiddenFrame = CornerGeometry.peekPanelFrame(progress: 0, screenFrame: screen.frame)
+            let hiddenFrame = CornerGeometry.peekPanelFrame(progress: 0, screenFrame: screen.frame, corner: corner)
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.16
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
@@ -291,7 +330,11 @@ public final class CornerDrawerController: NSObject {
                 guard let self, self.isPeeking, !self.isDrawerVisible else { return }
                 let cursor = NSEvent.mouseLocation
                 let screen = self.targetScreen()
-                let progress = CornerGeometry.peekProgress(cursor: cursor, screenFrame: screen.frame)
+                let progress = CornerGeometry.peekProgress(
+                    cursor: cursor,
+                    screenFrame: screen.frame,
+                    corner: self.activeCorner
+                )
                 if progress >= 0.72 {
                     self.openDrawer()
                 }
@@ -343,30 +386,59 @@ public final class CornerDrawerController: NSObject {
         }
     }
 
-    // MARK: - Screen Layout
+    // MARK: - Screen Layout & macOS Spaces
 
-    private func installScreenObserver() {
+    private func installScreenAndSpaceObservers() {
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.repositionCornerPanels()
+                self?.repositionCornerPanels(animatedDrawerMove: false)
+            }
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleActiveSpaceChanged()
             }
         }
     }
 
-    private func repositionCornerPanels() {
+    private func handleActiveSpaceChanged() {
+        cancelDwell()
+        if isDrawerVisible {
+            closeDrawer()
+        } else if isPeeking {
+            isPeeking = false
+            hidePeekPanelImmediately()
+            updateCornerVisibility()
+        } else {
+            updateCornerVisibility()
+        }
+    }
+
+    private func repositionCornerPanels(animatedDrawerMove: Bool) {
+        setupSensorPanels()
+
         let screen = targetScreen()
-        let s = CornerGeometry.triggerCornerSize
-        sensorPanel?.setFrame(
-            CGRect(x: screen.frame.maxX - s, y: screen.frame.minY, width: s, height: s),
-            display: false
-        )
+        let corner = activeCorner
         if isDrawerVisible, let drawerPanel {
-            let nextFrame = CornerGeometry.drawerExpandedFrame(visibleFrame: screen.visibleFrame)
-            drawerPanel.setFrame(nextFrame, display: true)
+            let nextFrame = CornerGeometry.drawerExpandedFrame(visibleFrame: screen.visibleFrame, corner: corner)
+            if animatedDrawerMove {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.22
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1.0, 0.3, 1.0)
+                    drawerPanel.animator().setFrame(nextFrame, display: true)
+                }
+            } else {
+                drawerPanel.setFrame(nextFrame, display: true)
+            }
         } else {
             updateCornerVisibility()
         }
@@ -381,7 +453,7 @@ public final class CornerDrawerController: NSObject {
     }
 
     private func makeDrawerPanel(frame: CGRect) -> CornerFloatingPanel {
-        let panel = CornerFloatingPanel(contentRect: frame, canBecomeKeyWindow: true)
+        let panel = CornerFloatingPanel(contentRect: frame, canBecomeKeyWindow: true, isPeekPanel: false)
         self.drawerPanel = panel
         return panel
     }
@@ -398,9 +470,12 @@ private final class CornerSensorPanel: NSPanel {
             defer: false
         )
         isOpaque = false
-        backgroundColor = .clear
+        // Minimal non-zero alpha keeps WindowServer hit-testing active across all Spaces.
+        backgroundColor = NSColor(white: 0.0, alpha: 0.001)
         hasShadow = false
-        level = .statusBar
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         ignoresMouseEvents = false
     }
@@ -412,7 +487,7 @@ private final class CornerSensorPanel: NSPanel {
 private final class CornerFloatingPanel: NSPanel {
     private let allowKey: Bool
 
-    init(contentRect: CGRect, canBecomeKeyWindow: Bool = false) {
+    init(contentRect: CGRect, canBecomeKeyWindow: Bool = false, isPeekPanel: Bool = false) {
         self.allowKey = canBecomeKeyWindow
         super.init(
             contentRect: contentRect,
@@ -423,7 +498,11 @@ private final class CornerFloatingPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        level = .floating
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        level = isPeekPanel
+            ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.statusWindow)) + 1)
+            : .floating
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     }
 

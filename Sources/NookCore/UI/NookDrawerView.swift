@@ -1262,6 +1262,22 @@ private struct NookSettingsView: View {
                 settingsCard(title: l10n.t("settings.section.corner")) {
                     VStack(alignment: .leading, spacing: 8) {
                         toggleRow(l10n.t("settings.corner_enabled"), isOn: binding(\.cornerTriggerEnabled))
+
+                        HStack {
+                            Text(l10n.t("settings.corner_position"))
+                                .font(.system(size: 11.5))
+                            Spacer()
+                            Picker("", selection: binding(\.triggerCorner)) {
+                                Text(l10n.t("settings.corner.bottom_right")).tag(TriggerCorner.bottomRight)
+                                Text(l10n.t("settings.corner.bottom_left")).tag(TriggerCorner.bottomLeft)
+                                Text(l10n.t("settings.corner.top_right")).tag(TriggerCorner.topRight)
+                                Text(l10n.t("settings.corner.top_left")).tag(TriggerCorner.topLeft)
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 145)
+                        }
+
                         toggleRow(l10n.t("settings.corner_badge"), isOn: binding(\.showAmbientCornerBadge))
 
                         HStack {

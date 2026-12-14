@@ -1,5 +1,20 @@
 import Foundation
 
+public enum TriggerCorner: String, Codable, CaseIterable, Sendable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+
+    public var isLeft: Bool {
+        self == .bottomLeft || self == .topLeft
+    }
+
+    public var isTop: Bool {
+        self == .topLeft || self == .topRight
+    }
+}
+
 public enum CornerSensitivity: String, Codable, CaseIterable, Sendable {
     case fast
     case balanced
@@ -16,6 +31,7 @@ public enum CornerSensitivity: String, Codable, CaseIterable, Sendable {
 
 public struct NookSettings: Codable, Equatable, Sendable {
     public var cornerTriggerEnabled: Bool
+    public var triggerCorner: TriggerCorner
     public var showAmbientCornerBadge: Bool
     public var cornerSensitivity: CornerSensitivity
     public var showMenuBarIcon: Bool
@@ -31,6 +47,7 @@ public struct NookSettings: Codable, Equatable, Sendable {
 
     public init(
         cornerTriggerEnabled: Bool = true,
+        triggerCorner: TriggerCorner = .bottomRight,
         showAmbientCornerBadge: Bool = true,
         cornerSensitivity: CornerSensitivity = .balanced,
         showMenuBarIcon: Bool = true,
@@ -42,6 +59,7 @@ public struct NookSettings: Codable, Equatable, Sendable {
         language: AppLanguage = .system
     ) {
         self.cornerTriggerEnabled = cornerTriggerEnabled
+        self.triggerCorner = triggerCorner
         self.showAmbientCornerBadge = showAmbientCornerBadge
         self.cornerSensitivity = cornerSensitivity
         self.showMenuBarIcon = showMenuBarIcon
@@ -52,6 +70,22 @@ public struct NookSettings: Codable, Equatable, Sendable {
         self.groupInboxByRepo = groupInboxByRepo
         self.launchAtLogin = launchAtLogin
         self.language = language
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cornerTriggerEnabled = try c.decodeIfPresent(Bool.self, forKey: .cornerTriggerEnabled) ?? true
+        self.triggerCorner = try c.decodeIfPresent(TriggerCorner.self, forKey: .triggerCorner) ?? .bottomRight
+        self.showAmbientCornerBadge = try c.decodeIfPresent(Bool.self, forKey: .showAmbientCornerBadge) ?? true
+        self.cornerSensitivity = try c.decodeIfPresent(CornerSensitivity.self, forKey: .cornerSensitivity) ?? .balanced
+        self.showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+        let rawMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshIntervalMinutes) ?? 60
+        self.refreshIntervalMinutes = Self.allowedRefreshMinutes.contains(rawMinutes) ? rawMinutes : 60
+        self.monitorFailedWorkflows = try c.decodeIfPresent(Bool.self, forKey: .monitorFailedWorkflows) ?? true
+        self.trackStarsAndFollowers = try c.decodeIfPresent(Bool.self, forKey: .trackStarsAndFollowers) ?? true
+        self.groupInboxByRepo = try c.decodeIfPresent(Bool.self, forKey: .groupInboxByRepo) ?? true
+        self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .system
     }
 }
 
